@@ -93,7 +93,7 @@ canvas { width:100%; display:block; touch-action:pan-y; }
   <section id="all" class="tab"></section>
   <section id="trends" class="tab">
     <div class="row">
-      <div class="seg" id="tr-metric"><button data-m="c" class="on">Temp</button><button data-m="rh">Humidity</button></div>
+      <div class="seg" id="tr-metric"><button data-m="c" class="on">Temp</button><button data-m="rh">Humidity</button><button data-m="dew">Dew point</button></div>
       <div class="seg" id="tr-range"><button data-r="24h" class="on">24 h</button><button data-r="7d">7 days</button></div>
     </div>
     <div class="small dim" id="tr-read">&nbsp;</div>
@@ -218,6 +218,12 @@ function fmtT(c, dec) {
   if (c === null || c === undefined) return '--';
   var v = toU(c);
   return (units() === 'C' || dec ? v.toFixed(1) : String(Math.round(v))) + '°';
+}
+// Dew point in °C from °C and RH (Magnus formula), for history lines; the hub sends Govee's own for live readings.
+function dewC(c, rh) {
+  if (typeof c !== 'number' || typeof rh !== 'number' || rh <= 0 || rh > 100) return null;
+  var g = Math.log(rh / 100) + 17.62 * c / (243.12 + c);
+  return 243.12 * g / (17.62 - g);
 }
 function fmtRH(r) { return r === null || r === undefined ? '--' : Math.round(r) + '%'; }
 function clock(ms) { return new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); }
@@ -360,13 +366,15 @@ function renderAll() {
   if (S.windows) {
     h += '<div class="card"><h3>Windows</h3><div class="row">' + S.windows.pairs.map(function (p) {
       return '<span class="chip">' + esc(p.name) + ': <b class="' + (p.open ? 'ok' : 'dim') + '">' + (p.open ? 'open' : 'shut') + '</b>' + (p.stale ? ' ?' : '') + '</span>';
-    }).join('') + '</div>' + (S.outdoor ? '<div class="small dim">Outside ' + fmtT(S.outdoor.tempC, true) + ' · ' + fmtRH(S.outdoor.rh) + '</div>' : '') + '</div>';
+    }).join('') + '</div></div>';
   }
   var sensors = S.sensors || [];
   if (sensors.length) {
     h += '<div class="card"><h3>Sensors</h3><div class="grid">' + sensors.map(function (x) {
       var bad = !x.online || x.stale || x.tempC === null;
-      return '<div class="cell"><div class="small dim">' + esc(x.name) + '</div><b class="' + (bad ? 'dim' : '') + '">' + fmtT(x.tempC, true) + '</b> <span class="dim">' + fmtRH(x.rh) + '</span>' + (bad ? '<div class="small warn">no recent reading</div>' : '') + '</div>';
+      var dp = x.tdC !== null && x.tdC !== undefined ? x.tdC : dewC(x.tempC, x.rh);
+      return '<div class="cell"><div class="small dim">' + esc(x.name) + '</div><b class="' + (bad ? 'dim' : '') + '">' + fmtT(x.tempC, true) + '</b> <span class="dim">' + fmtRH(x.rh) + '</span>' +
+        (dp !== null ? '<div class="small dim">dew ' + fmtT(dp, true) + '</div>' : '') + (bad ? '<div class="small warn">no recent reading</div>' : '') + '</div>';
     }).join('') + '</div></div>';
   }
   h += '<div class="small dim" style="text-align:center;margin:6px 0 14px">Hub updated ' + clock(Date.parse(S.updated)) + '</div>';
@@ -379,18 +387,20 @@ function trSeries() {
   var H = HIST[trRange];
   if (!H || !H.t || !H.t.length) return [];
   var out = [], i = 0;
+  var pick = function (c, rh) {
+    if (trMetric === 'c') return c;
+    if (trMetric === 'rh') return rh;
+    return (c || []).map(function (x, k) { return dewC(x, rh && rh[k]); });
+  };
+  var some = function (a) { return a && a.some(function (v) { return typeof v === 'number'; }); };
   Object.keys(H.sensors || {}).forEach(function (name) {
-    out.push({ name: name, v: H.sensors[name][trMetric], color: PALETTE[i++ % PALETTE.length] });
+    out.push({ name: name, v: pick(H.sensors[name].c, H.sensors[name].rh), color: PALETTE[i++ % PALETTE.length] });
   });
-  var outdoor = H.series[trMetric === 'c' ? 'outC' : 'outRH'];
-  if (outdoor && outdoor.some(function (v) { return v !== null; })) out.push({ name: 'Outdoor', v: outdoor, color: '#8b919a', dash: true });
-  if (trMetric === 'c') {
-    var sp = H.series.nestHeatC;
-    if (sp && sp.some(function (v) { return typeof v === 'number'; })) out.push({ name: 'Nest set', v: sp, color: '#ffd166', dash: true });
-  } else {
-    var cr = H.series.cubeRH;
-    if (cr && cr.some(function (v) { return typeof v === 'number'; })) out.push({ name: 'Cube', v: cr, color: '#4ed6d6' });
-  }
+  var nest = pick(H.series.nestC, H.series.nestRH);
+  if (some(nest)) out.push({ name: 'Nest', v: nest, color: '#ffffff' });
+  if (trMetric === 'c' && some(H.series.nestHeatC)) out.push({ name: 'Nest set', v: H.series.nestHeatC, color: '#ffd166', dash: true });
+  // The Cube reports humidity only.
+  if (trMetric === 'rh' && some(H.series.cubeRH)) out.push({ name: 'Cube', v: H.series.cubeRH, color: '#4ed6d6' });
   return out;
 }
 function drawTrends() {
@@ -413,7 +423,7 @@ function drawTrends() {
   $('tr-note').textContent = 'Points are averaged. Touch the chart to read values.';
   var vis = series.filter(function (s) { return !trHidden[s.name]; });
   var lo = Infinity, hi = -Infinity;
-  vis.forEach(function (s) { s.v.forEach(function (x) { if (typeof x === 'number') { var u = trMetric === 'c' ? toU(x) : x; if (u < lo) lo = u; if (u > hi) hi = u; } }); });
+  vis.forEach(function (s) { s.v.forEach(function (x) { if (typeof x === 'number') { var u = trMetric !== 'rh' ? toU(x) : x; if (u < lo) lo = u; if (u > hi) hi = u; } }); });
   if (!isFinite(lo)) return;
   var pad = (hi - lo) * 0.1 || 1; lo -= pad; hi += pad;
   var L = 36, R = 8, T = 8, B = 22, pw = w - L - R, ph = h - T - B;
@@ -425,7 +435,7 @@ function drawTrends() {
   for (var i = 0; i <= ticks; i++) {
     var v = lo + (hi - lo) * i / ticks, y = Y(v);
     g.beginPath(); g.moveTo(L, y); g.lineTo(w - R, y); g.stroke();
-    g.textAlign = 'right'; g.fillText(trMetric === 'c' ? v.toFixed(0) + '°' : v.toFixed(0) + '%', L - 4, y + 4);
+    g.textAlign = 'right'; g.fillText(trMetric !== 'rh' ? v.toFixed(0) + '°' : v.toFixed(0) + '%', L - 4, y + 4);
   }
   g.textAlign = 'center';
   for (var k = 0; k <= 4; k++) {
@@ -439,7 +449,7 @@ function drawTrends() {
     var pen = false;
     s.v.forEach(function (x, idx) {
       if (typeof x !== 'number') { pen = false; return; }
-      var u = trMetric === 'c' ? toU(x) : x;
+      var u = trMetric !== 'rh' ? toU(x) : x;
       if (!pen) { g.moveTo(X(H.t[idx]), Y(u)); pen = true; } else g.lineTo(X(H.t[idx]), Y(u));
     });
     g.stroke();
@@ -451,7 +461,7 @@ function drawTrends() {
     $('tr-read').innerHTML = new Date(H.t[idx]).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }) + ' · ' +
       vis.map(function (s) {
         var x = s.v[idx];
-        return '<span style="color:' + s.color + '">' + esc(s.name) + ' ' + (typeof x === 'number' ? (trMetric === 'c' ? fmtT(x, true) : Math.round(x) + '%') : '--') + '</span>';
+        return '<span style="color:' + s.color + '">' + esc(s.name) + ' ' + (typeof x === 'number' ? (trMetric !== 'rh' ? fmtT(x, true) : Math.round(x) + '%') : '--') + '</span>';
       }).join(' · ');
   } else $('tr-read').innerHTML = '&nbsp;';
 }
