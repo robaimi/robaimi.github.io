@@ -58,6 +58,8 @@ body.sleepy .btn.on { background:#3a2410; border-color:#6b4423; color:#e0a560; }
 #sleepy .rooms div { flex:1; }
 #sleepy .rooms span { font-size:16px; }
 #sleepy .rooms b { display:block; font-size:clamp(44px, 14vw, 72px); font-weight:300; line-height:1.05; }
+#sleepy .beds b { font-size:clamp(30px, 9vw, 46px); }
+#sleepy .beds:empty { display:none; }
 #sleepy .setrow { display:flex; align-items:center; justify-content:space-between; gap:8px; }
 #sleepy .setrow .btn { width:30vw; max-width:130px; height:clamp(80px, 14dvh, 120px); font-size:48px; padding:0; border-radius:22px; }
 #sleepy .setrow .mid { text-align:center; flex:1; }
@@ -79,6 +81,7 @@ canvas { width:100%; display:block; touch-action:pan-y; }
 <main>
   <section id="sleepy" class="tab">
     <div class="rooms" id="sl-rooms"></div>
+    <div class="rooms beds" id="sl-beds"></div>
     <div class="label" id="sl-nestlabel"></div>
     <div class="setrow">
       <button class="btn" id="sl-minus">&minus;</button>
@@ -243,12 +246,17 @@ function pendingFor(cmd) {
   var p = (S && S.pending || []).filter(function (q) { return q.cmd === cmd; });
   return p.length ? p[p.length - 1] : null;
 }
+// Sleepy shows the living room big on top and the bedrooms below, matched by sensor name.
+function livingRoom() {
+  var all = (S && S.sensors) || [];
+  var lr = all.filter(function (x) { return /living|\blr\b/i.test(x.name) && x.tempC !== null; })[0];
+  if (lr) return { name: lr.name, tempC: lr.tempC, rh: lr.rh };
+  if (S && S.indoor && S.indoor.tempC !== null) return { name: S.indoor.pair || 'Inside', tempC: S.indoor.tempC, rh: S.indoor.rh };
+  return null;
+}
 function bedrooms() {
   var all = (S && S.sensors) || [];
-  var b = all.filter(function (x) { return /bed/i.test(x.name) && x.tempC !== null; });
-  if (b.length) return b.slice(0, 3);
-  if (S && S.indoor && S.indoor.tempC !== null) return [{ name: 'Indoor', tempC: S.indoor.tempC, rh: S.indoor.rh }];
-  return [];
+  return all.filter(function (x) { return /bed|\bbr\b/i.test(x.name) && x.tempC !== null; }).slice(0, 3);
 }
 function nestSet() {
   var n = S && S.nest;
@@ -347,10 +355,11 @@ function fanLabel(n) {
   return n.fanOn ? 'Fan on' : 'Fan off';
 }
 function renderSleepy() {
-  var rooms = bedrooms();
-  $('sl-rooms').innerHTML = rooms.map(function (r) {
+  var lr = livingRoom(), beds = bedrooms();
+  $('sl-rooms').innerHTML = lr ? '<div><b>' + fmtT(lr.tempC, true) + '</b><span class="dim">' + esc(lr.name) + ' · ' + fmtRH(lr.rh) + '</span></div>' : '<div class="dim">No readings</div>';
+  $('sl-beds').innerHTML = beds.map(function (r) {
     return '<div><b>' + fmtT(r.tempC, true) + '</b><span class="dim">' + esc(r.name) + ' · ' + fmtRH(r.rh) + '</span></div>';
-  }).join('') || '<div class="dim">No readings</div>';
+  }).join('');
   var ns = nestSet();
   $('sl-set').textContent = ns.ok ? fmtT(ns.c) : '--';
   $('sl-minus').disabled = $('sl-plus').disabled = !(ns.ok && ns.can);
@@ -396,7 +405,6 @@ function renderAll() {
   } else {
     h += '<div class="card"><h3>Dehumidifier (Cube)</h3><span class="dim">' + esc(cubeLine()) + '</span></div>';
   }
-  h += wakeCard();
   if (S.windows) {
     h += '<div class="card"><h3>Windows</h3><div class="row">' + S.windows.pairs.map(function (p) {
       return '<span class="chip">' + esc(p.name) + ': <b class="' + (p.open ? 'ok' : 'dim') + '">' + (p.open ? 'open' : 'shut') + '</b>' + (p.stale ? ' ?' : '') + '</span>';
@@ -411,6 +419,7 @@ function renderAll() {
         (dp !== null ? '<div class="small dim">dew ' + fmtT(dp, true) + '</div>' : '') + (bad ? '<div class="small warn">no recent reading</div>' : '') + '</div>';
     }).join('') + '</div></div>';
   }
+  h += wakeCard();
   h += '<div class="small dim" style="text-align:center;margin:6px 0 14px">Hub updated ' + clock(Date.parse(S.updated)) + '</div>';
   var el = $('all'), top = el.scrollTop;
   el.innerHTML = h; el.scrollTop = top;
