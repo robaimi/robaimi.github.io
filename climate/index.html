@@ -302,6 +302,39 @@ function cubeLine() {
   return s;
 }
 
+// Wake-on-LAN: the hub lists names only (its Wake tab), the Kindle sends the packets at home.
+function wakeLabel(v) { return v === 'all' ? 'everything' : (v.indexOf('group:') === 0 ? v.slice(6) : v); }
+function wakeStatus() {
+  var p = (S && S.pending || []).filter(function (q) { return q.target === 'wake'; });
+  if (!p.length) return '';
+  var q = p[p.length - 1], what = wakeLabel(String(q.value));
+  if (q.status === 'queued') return 'Waking ' + what + '… the Kindle sends it within 20 s' + (q.value === 'all' || String(q.value).indexOf('group:') === 0 ? ', one machine every ' + ((S.wake && S.wake.gapSeconds) || 10) + ' s' : '');
+  if (q.status === 'done') return 'Wake sent to ' + what + (q.error ? ' (' + q.error + ')' : '') + '. Give it a minute to start.';
+  if (q.status === 'expired') return 'The Kindle did not pick up the wake for ' + what + '. Is it on and online?';
+  return 'Wake for ' + what + ' failed: ' + (q.error || 'unknown error');
+}
+function wake(v) {
+  var w = S && S.wake;
+  if (!w) return;
+  var n = v === 'all' ? w.devices.length : v.indexOf('group:') === 0 ? w.devices.filter(function (d) { return d.group === v.slice(6); }).length : 1;
+  if (n > 1 && !confirm('Wake ' + n + ' machines (' + wakeLabel(v) + '), one every ' + w.gapSeconds + ' seconds?')) return;
+  send('wake', 'wake', v);
+}
+function wakeCard() {
+  var w = S && S.wake;
+  if (!w || !w.devices.length) return '';
+  var h = '<div class="card"><h3>Wake up</h3><div class="row">' + w.devices.map(function (d) {
+    return '<button class="btn" data-wake="' + esc(d.name) + '">' + esc(d.name) + '</button>';
+  }).join('') + '</div>';
+  if (w.groups.length > 1 || w.devices.length > 1) {
+    h += '<div class="row">' + (w.groups.length > 1 ? w.groups.map(function (g) {
+      return '<button class="btn" data-wake="' + esc('group:' + g) + '">All ' + esc(g) + '</button>';
+    }).join('') : '') + '<button class="btn" data-wake="all">Everything</button></div>';
+  }
+  var st = wakeStatus();
+  return h + '<div class="small dim">' + esc(st || 'Sends a Wake-on-LAN signal through the Kindle at home.') + '</div></div>';
+}
+
 // ---------------------------------------------------------------- render
 function render() {
   if (!S) return;
@@ -363,6 +396,7 @@ function renderAll() {
   } else {
     h += '<div class="card"><h3>Dehumidifier (Cube)</h3><span class="dim">' + esc(cubeLine()) + '</span></div>';
   }
+  h += wakeCard();
   if (S.windows) {
     h += '<div class="card"><h3>Windows</h3><div class="row">' + S.windows.pairs.map(function (p) {
       return '<span class="chip">' + esc(p.name) + ': <b class="' + (p.open ? 'ok' : 'dim') + '">' + (p.open ? 'open' : 'shut') + '</b>' + (p.stale ? ' ?' : '') + '</span>';
@@ -522,6 +556,7 @@ document.addEventListener('click', function (e) {
   else if (t.id === 'sl-cubebtn' || t.id === 'all-cube') cubeToggle();
   else if (d('data-ct')) cubeTarget(Number(d('data-ct')));
   else if (d('data-cf')) cubeFan(d('data-cf'));
+  else if (d('data-wake')) wake(d('data-wake'));
   else if (d('data-m')) { trMetric = d('data-m'); setSeg('tr-metric', 'data-m', trMetric); drawTrends(); }
   else if (d('data-r')) { trRange = d('data-r'); setSeg('tr-range', 'data-r', trRange); drawTrends(); if (!HIST[trRange]) loadTrends(); }
   else if (d('data-s')) { trHidden[d('data-s')] = !trHidden[d('data-s')]; drawTrends(); }
